@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use clap::Parser;
 use colored::*;
-use dialoguer::{theme::ColorfulTheme, Confirm, MultiSelect};
+use inquire::{Confirm, MultiSelect};
 use humansize::{format_size, BINARY};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -265,34 +265,40 @@ fn main() -> Result<()> {
     println!("{}", "Select items to delete (Space to toggle, Enter to confirm):".bright_white());
     println!("{} = Safe to delete | {} = Caution advised\n", "✓".green(), "⚠".yellow());
 
-    let selected = MultiSelect::with_theme(&ColorfulTheme::default())
-        .items(&selections)
-        .defaults(&defaults)
-        .interact()?;
+    let selected = MultiSelect::new("Select items to delete:", selections.clone())
+        .with_default(&(0..items.len()).filter(|&i| defaults[i]).collect::<Vec<_>>())
+        .with_page_size(10)
+        .with_help_message("↑↓ to move, space to toggle, enter to confirm")
+        .prompt()?;
 
     if selected.is_empty() {
         println!("\n{}", "No items selected. Exiting.".yellow());
         return Ok(());
     }
 
+    // Map selected strings back to indices
+    let selected_indices: Vec<usize> = selected
+        .iter()
+        .filter_map(|s| selections.iter().position(|sel| sel == s))
+        .collect();
+
     // Calculate size of selected items
-    let selected_size: u64 = selected.iter().map(|&i| items[i].size).sum();
+    let selected_size: u64 = selected_indices.iter().map(|&i| items[i].size).sum();
 
     println!("\n{}", "Summary:".bright_white().bold());
-    println!("  Items to delete: {}", selected.len().to_string().cyan());
+    println!("  Items to delete: {}", selected_indices.len().to_string().cyan());
     println!("  Space to free: {}", format_size(selected_size, BINARY).bright_green());
 
     println!("\n{}", "Items to be deleted:".bright_white());
-    for &idx in &selected {
+    for &idx in &selected_indices {
         let item = &items[idx];
         println!("  • {} ({})", item.name.bright_white(), format_size(item.size, BINARY).cyan());
     }
 
     // Final confirmation
-    let confirm = Confirm::with_theme(&ColorfulTheme::default())
-        .with_prompt("\nAre you sure you want to delete these items?")
-        .default(false)
-        .interact()?;
+    let confirm = Confirm::new("Are you sure you want to delete these items?")
+        .with_default(false)
+        .prompt()?;
 
     if !confirm {
         println!("\n{}", "Operation cancelled.".yellow());
@@ -304,7 +310,7 @@ fn main() -> Result<()> {
     let mut deleted_count = 0;
     let mut failed_count = 0;
 
-    for &idx in &selected {
+    for &idx in &selected_indices {
         let item = &items[idx];
         match delete_item(item, cli.verbose) {
             Ok(_) => {
